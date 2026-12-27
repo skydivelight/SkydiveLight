@@ -105,6 +105,8 @@ WebRTC carries screen video and microphone audio. A separate control channel car
 | **DeepSeek-V4.1-Flash-1214** (recommended) | 8 × H200, two TP 4 instances | **960 GiB** (8 × 120) | **960 GiB** (8 × 120) |
 | Qwen4-35B-A3B | 2 × H200, separate instances | **192 GiB** (2 × 96) | **176 GiB** (2 × 88) |
 
+For a community-optimized Windows setup that runs SkydiveLight with Qwen4-35B-A3B (NVFP4) on a single RTX 5090 D (32 GB), see [PR #1](https://github.com/skydivelight/SkydiveLight/pull/1).
+
 The recommended deployment uses separate inference instances for the live session and asynchronous memory compaction. [VRAM estimates](docs/deployment.md#vram) include at least 15% headroom for peak usage. Automatic speech recognition (ASR) requires one additional GPU.
 
 <details>

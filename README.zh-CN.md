@@ -105,6 +105,8 @@ WebRTC 实时传输屏幕视频和麦克风音频。动作指令和执行回执�
 | **DeepSeek-V4.1-Flash-1214**（推荐） | 8 × H200，前后台各用 4 张 | **960 GiB**（8 × 120） | **960 GiB**（8 × 120） |
 | Qwen4-35B-A3B | 2 × H200，前后台各用 1 张 | **192 GiB**（2 × 96） | **176 GiB**（2 × 88） |
 
+社区贡献者已在 Windows 上用单张 RTX 5090 D（32 GB）跑通 SkydiveLight（Qwen4-35B-A3B，NVFP4），优化方案可参考 [PR #1](https://github.com/skydivelight/SkydiveLight/pull/1)。
+
 推荐部署两个独立推理实例，分别用于前台会话和后台异步记忆压缩。[显存预算](docs/deployment.zh-CN.md#vram)包含至少 15% 的峰值余量。语音识别（ASR）另需一张 GPU。
 
 <details>
