@@ -29,7 +29,7 @@ class Session:
         self._closed = False
         self._active = None
         self._reset = self.backend.capabilities.reset_on_frame
-        self._base = options.apply(defaults or Sampling(self._reset), supports_reset=self._reset)
+        self._base = options.apply(defaults or Sampling(), supports_reset=self._reset)
         salt = token_hex(32)
         self.options = Options(self._base.effective(), rank, salt,
                                render_state=backend.render_state(salt, rank))

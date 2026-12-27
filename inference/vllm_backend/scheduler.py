@@ -15,7 +15,6 @@ class _State:
     close: int
     remaining: int
     budget: int
-    reset_on_frame: bool
     revision: int = 0
     thinking: bool = True
     spent: int = 0
@@ -33,15 +32,14 @@ class _State:
         sampling = request.sampling_params
         args = sampling.extra_args
         return cls(args["skydivelight_id"], args["close"], request.max_tokens,
-                   sampling.thinking_token_budget, args["reset_on_frame"],
+                   sampling.thinking_token_budget,
                    turn=args.get("logical_turn", 0))
 
-    def append_budget(self, update, visual):
-        spent = 0 if visual and self.reset_on_frame else self.spent
+    def append_budget(self, update):
         sampling = copy(update.sampling_params)
-        sampling.thinking_token_budget = max(0, self.budget - spent)
+        sampling.thinking_token_budget = max(0, self.budget - self.spent)
         sampling.max_tokens = min(self.remaining, update.max_tokens)
-        return sampling, spent
+        return sampling
 
 
 class Interleave:
@@ -224,7 +222,7 @@ class Interleave:
             replace(item, mm_position=replace(item.mm_position, offset=item.mm_position.offset + 1 + state.edit.shift))
             for item in update.mm_features or ()
         ]
-        sampling, spent = state.append_budget(update, bool(features))
+        sampling = state.append_budget(update)
         # A pending observation may have won before the first sample. The upstream
         # hook trims one token from _all_token_ids even then. Match its prompt view.
         if session.output_token_ids:
@@ -262,7 +260,6 @@ class Interleave:
             if metrics is not None:
                 session.spec_decode_metrics = type(metrics).new(self.num_spec_tokens)
             return True
-        state.spent = spent
         state.revision += 1
         session.stop_reason = marker(state.revision, state.edit)
         state.thinking = True

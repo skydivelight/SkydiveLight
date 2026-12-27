@@ -6,9 +6,9 @@ from math import isfinite
 
 @dataclass(frozen=True, slots=True)
 class Sampling:
-    """Single source of product defaults. Frame reset is resolved by the model."""
+    """One thinking budget per logical turn, shared by all its observations."""
 
-    reset_on_frame: bool
+    reset_on_frame: bool = False
     max_tokens: int = 32768
     thinking: int = 128
     seed: int = 42

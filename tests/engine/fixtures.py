@@ -23,8 +23,8 @@ class Controlled:
         return None
 
     def __init__(self, model=Model.QWEN):
-        self.capabilities = Capabilities(True, model is Model.DEEPSEEK, model_id=model.value)
-        self.template = NS(model=model, supports_frame_reset=model is Model.DEEPSEEK,
+        self.capabilities = Capabilities(True, False, model_id=model.value)
+        self.template = NS(model=model,
                            initial=lambda messages, images, tools: NS(images=images),
                            update=lambda text, image: (text, image))
         self.feed = asyncio.Queue()

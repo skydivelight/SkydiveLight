@@ -14,8 +14,7 @@ class LocalEngine:
         self._backend = backend
         self._rank = rank
         self._policy = defaults.streams
-        supported = backend.capabilities.reset_on_frame
-        self._defaults = defaults.apply(Sampling(reset_on_frame=supported), supports_reset=supported)
+        self._defaults = defaults.apply(Sampling(), supports_reset=backend.capabilities.reset_on_frame)
 
     @property
     def defaults(self) -> Sampling:

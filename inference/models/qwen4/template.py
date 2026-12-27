@@ -7,7 +7,6 @@ from ..base import Model, Template
 
 class QwenTemplate(Template):
     model = Model.QWEN
-    supports_frame_reset = False
     user_marker = "<|im_start|>"
     image_marker = "<|image_pad|>"
     eos_marker = "<|im_end|>"

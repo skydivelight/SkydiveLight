@@ -17,7 +17,6 @@ def _adapt(message):
 
 class DeepSeekTemplate(Template):
     model = Model.DEEPSEEK
-    supports_frame_reset = True
     user_marker = "<｜User｜>"
     image_marker = "<｜deepseek_image｜>"
     eos_marker = None

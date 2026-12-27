@@ -335,6 +335,16 @@ class PublicSession(unittest.IsolatedAsyncioTestCase):
                 times = [i.sampling_params.extra_args["deadline_ns"] for i in transport.inputs]
                 self.assertEqual(times, [None, 1234])
 
+    async def test_frame_reset_is_unavailable_for_both_adapters(self):
+        for model in Model:
+            transport, engine = self.setup_engine(model)
+            self.assertFalse(engine.capabilities.reset_on_frame)
+            self.assertFalse(engine.session().sampling.reset_on_frame)
+            self.assertFalse(engine.session(SessionOptions(reset_on_frame=False)).sampling.reset_on_frame)
+            with self.assertRaisesRegex(ValueError, "reset"):
+                engine.session(SessionOptions(reset_on_frame=True))
+            self.assertEqual(transport.inputs, [])
+
     async def test_invalid_configuration_never_reaches_engine(self):
         backend, engine = self.setup_engine(Model.QWEN)
         for change in (dict(top_k=True), dict(temperature=float("nan")), dict(top_p=0),

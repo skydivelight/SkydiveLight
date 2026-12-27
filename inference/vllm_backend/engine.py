@@ -188,7 +188,7 @@ class VLLM:
         self.capabilities = Capabilities(
             model_id=model.value, reasoning_effort=self.template.reasoning_effort,
             append_while_thinking=True,
-            reset_on_frame=self.template.supports_frame_reset,
+            reset_on_frame=False,
             parsed_events=True, early_tool_commit=True, stream_type=True, stream_say=True, stream_actions=True,
             interrupt_public_output=True, history_resume=True, prefill_handoff=True,
             continuous=bool(self.idle_s), vision_prefetch=self.vision_prefetch != "off",
@@ -284,7 +284,7 @@ class VLLM:
             stop_token_ids=[t.eos],
             extra_args=dict(skydivelight_id=request_id, revision=revision, close=t.end,
                             **features, **continuation,
-                            reset_on_frame=opts.sampling.reset_on_frame, begin=t.begin, eos=t.eos,
+                            begin=t.begin, eos=t.eos,
                             profile=t.model.value, end_user=end_user,
                             append_reserve_tokens=self.append_reserve,
                             stream_names=opts.streams.names, stream_kinds=opts.streams.kinds,

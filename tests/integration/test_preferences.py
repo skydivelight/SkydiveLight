@@ -684,21 +684,19 @@ class PreferencesTest(IsolatedAsyncioTestCase):
             policy = dict(editable=["stream_type", "early_voice", "show_progress", "reset_on_frame"])
             profiles = Profiles(opts, policy, {b"test"}, connector=connector)
             caps = await profiles.probe(b"test")
-            reset = model is Model.DEEPSEEK
-            self.assertEqual("reset_on_frame" in caps.editable, reset)
+            self.assertNotIn("reset_on_frame", caps.editable)
+            self.assertFalse(caps.defaults.reset_on_frame)
             self.assertNotIn("stream_type", caps.editable)
             with self.assertRaises(PermissionError):
                 profiles.resolve(replace(OFFER, preferences=replace(caps.defaults, stream_type=False)))
-            prefs = replace(caps.defaults, show_progress=False,
-                            early_voice=False, reset_on_frame=reset)
+            prefs = replace(caps.defaults, show_progress=False, early_voice=False)
             chosen = profiles.resolve(replace(OFFER, preferences=prefs))["settings"]
             self.assertTrue(chosen.actions.stream_type)
             self.assertEqual(chosen.actions.type_paste, SETTINGS.actions.type_paste)
             self.assertFalse(chosen.actions.show_progress or chosen.early_voice)
-            self.assertEqual(chosen.sampling.reset_on_frame, reset)
+            self.assertFalse(chosen.sampling.reset_on_frame)
             self.assertTrue(profiles.resolve(OFFER)["settings"].actions.stream_type)
-            if not reset:
-                with self.assertRaises(PermissionError):
-                    caps.check(replace(prefs, reset_on_frame=True))
+            with self.assertRaises(PermissionError):
+                caps.check(replace(prefs, reset_on_frame=True))
             with self.assertRaises(ValueError):
                 replace(prefs, stream_type=1)

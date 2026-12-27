@@ -115,7 +115,7 @@ class TurnTests(IsolatedAsyncioTestCase):
         b = Session(source, rank=1)
         self.assertNotEqual(a.options.salt, b.options.salt)
         self.assertFalse(a.sampling.reset_on_frame)
-        self.assertTrue(Session(Controlled(Model.DEEPSEEK)).sampling.reset_on_frame)
+        self.assertFalse(Session(Controlled(Model.DEEPSEEK)).sampling.reset_on_frame)
         async with a.turn([]) as turn:
             async with b.turn([]) as other:
                 self.assertNotEqual(turn.id, other.id)

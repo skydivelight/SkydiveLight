@@ -29,7 +29,7 @@ class Fixture:
     def __init__(self, model):
         self.template = self
         self.capabilities = Capabilities(
-            True, model is Model.DEEPSEEK, model_id=model.value, parsed_events=True,
+            True, False, model_id=model.value, parsed_events=True,
             early_tool_commit=True, stream_say=True, prefill_handoff=True, history_resume=True,
         )
         if model is Model.DEEPSEEK:

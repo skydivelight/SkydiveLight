@@ -43,7 +43,6 @@ class Template(ABC):
     """Use the model's own template for history, tools and the user update envelope."""
 
     model: Model
-    supports_frame_reset: bool
     user_marker: str
     image_marker: str
     eos_marker: str | None

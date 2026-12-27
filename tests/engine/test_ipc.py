@@ -216,7 +216,9 @@ class ResidentTest(unittest.IsolatedAsyncioTestCase):
             await self.engine(model=Model.DEEPSEEK.value, rank=1)
         a, b = [await self.engine(model=Model.DEEPSEEK.value, rank=0) for _ in range(2)]
         self.assertEqual(a.identity, b.identity)
-        self.assertTrue(a.session().sampling.reset_on_frame)
+        self.assertFalse(a.session().sampling.reset_on_frame)
+        with self.assertRaisesRegex(ValueError, "reset"):
+            a.session(SessionOptions(reset_on_frame=True))
         probe = await a.session().prefill([{"test": 0}])
         with self.assertRaises(HistoryUnavailable):
             async with b.session().prepared(probe.history):

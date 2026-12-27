@@ -311,7 +311,7 @@ class Contracts(unittest.IsolatedAsyncioTestCase):
             self.assertIsInstance(engine, Engine)
             cap = engine.capabilities
             self.assertTrue(cap.append_while_thinking)
-            self.assertEqual(cap.reset_on_frame, model == Model.DEEPSEEK)
+            self.assertFalse(cap.reset_on_frame)
             self.assertFalse(cap.parsed_events or cap.interrupt_public_output or cap.prefill_handoff)
             self.assertFalse(cap.early_tool_commit or cap.stream_type or cap.stream_say)
             session = engine.session(SessionOptions(thinking=64))

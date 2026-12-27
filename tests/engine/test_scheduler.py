@@ -35,13 +35,13 @@ class Chunk:
 
 
 class Request:
-    def __init__(self, revision=0, *, image=True, key="a", reset=False, salt="salt"):
+    def __init__(self, revision=0, *, image=True, key="a", salt="salt"):
         self.request_id = "id"
         self.cache_salt = salt
         self.status = Status.RUNNING
         self.resumable = True
         self.sampling_params = NS(
-            extra_args=dict(skydivelight_id=key, revision=revision, close=99, reset_on_frame=reset),
+            extra_args=dict(skydivelight_id=key, revision=revision, close=99),
             thinking_token_budget=8, max_tokens=24
         )
         self.max_tokens = 24
@@ -138,17 +138,15 @@ class InterleaveTests(TestCase):
         self.emit([0], stop=True)
         self.assertIsNone(self.req.stop_reason)
 
-    def test_frame_resets_thinking_only_when_enabled(self):
-        self.req.skydivelight.reset_on_frame = True
-        self.scheduler.add_request(Request(1, image=False))
-        self.emit([2, 3], stop=True)
-        self.resume()
-        self.assertEqual(self.req.sampling_params.thinking_token_budget, 6)
-        self.scheduler.add_request(Request(2))
-        self.emit([4], stop=True)
-        self.resume()
-        self.assertEqual(self.req.sampling_params.thinking_token_budget, 8)
-        self.assertEqual(self.req.max_tokens, 21)
+    def test_text_and_frames_share_one_budget_even_after_exhaustion(self):
+        for revision, (image, count, left) in enumerate((
+            (False, 2, 6), (True, 1, 5), (True, 5, 0), (True, 1, 0),
+        ), 1):
+            self.scheduler.add_request(Request(revision, image=image))
+            self.emit([4] * count, stop=True)
+            self.resume()
+            self.assertEqual(self.req.sampling_params.thinking_token_budget, left)
+        self.assertEqual(self.req.max_tokens, 15)
 
     def test_no_mid_action_cut_even_across_speculative_close(self):
         self.scheduler.add_request(Request(1))

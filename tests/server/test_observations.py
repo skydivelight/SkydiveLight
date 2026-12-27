@@ -359,7 +359,7 @@ class StreamTests(unittest.IsolatedAsyncioTestCase):
             engine = MockEngine(model)
             session = engine.session(SessionOptions(seed=7))
             self.assertIsInstance(session.sampling, Sampling)
-            self.assertEqual(session.sampling.reset_on_frame, model == "deepseek")
+            self.assertFalse(session.sampling.reset_on_frame)
             async with session.turn([], options=SessionOptions(temperature=0)) as req:
                 req.end()
                 result, = [e async for e in req.events()]

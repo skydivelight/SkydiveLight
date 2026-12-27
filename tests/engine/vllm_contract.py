@@ -197,7 +197,8 @@ class NativeContract(unittest.TestCase):
                 self.assertEqual(r.mm_features[0].mm_position.offset, 3 + batch)
                 self.assertEqual(r.num_computed_tokens, 1 + batch)
                 self.assertEqual(r.max_tokens, 16 - batch)
-                self.assertEqual(r.sampling_params.thinking_token_budget, 8 if reset else 8 - batch)
+                # Even an extra flag on the upstream request cannot replenish a turn.
+                self.assertEqual(r.sampling_params.thinking_token_budget, 8 - batch)
                 self.assertEqual(r.num_stale_output_tokens, 2)
                 self.assertFalse(s.dropped_streaming_updates)
 

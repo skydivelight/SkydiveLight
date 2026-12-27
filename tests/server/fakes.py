@@ -98,7 +98,7 @@ class Peer:
 class MockEngine:
     def __init__(self, model="qwen4"):
         self.capabilities = Capabilities(
-            append_while_thinking=True, reset_on_frame=model == "deepseek",
+            append_while_thinking=True, reset_on_frame=False,
             parsed_events=True, early_tool_commit=True, stream_type=True, stream_say=True, stream_actions=True,
             interrupt_public_output=True, prefill_handoff=True, model_id=model,
             history_resume=True)
@@ -118,8 +118,7 @@ class MockEngine:
 class Session:
     def __init__(self, engine, options):
         self.engine = engine
-        reset = engine.capabilities.reset_on_frame
-        self.base = options.apply(Sampling(reset_on_frame=reset), supports_reset=reset)
+        self.base = options.apply(Sampling(), supports_reset=engine.capabilities.reset_on_frame)
         self.sampling = self.base.effective()
         self.active = None
         self.ref = None
