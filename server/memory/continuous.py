@@ -3,7 +3,7 @@
 import asyncio
 from collections import deque
 from contextlib import asynccontextmanager
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from time import monotonic
 
 from inference.api import Engine, Finished, HistoryRef, InferenceSession, SessionOptions
@@ -127,18 +127,89 @@ class ContinuousHistory(Transcript):
                     if self.feedback_pending or self.step - ready.cursor > 1:
                         self.job = asyncio.create_task(self._update(ready))
             return
-        if (not due or self.feedback_pending or not self.latest or len(self.rounds) <= self.policy.keep
+        rolling = self.policy.rolling_turns if self.foreground is self.background else 0
+        if rolling:
+            # A single long generation can accept many in-flight screens.
+            due = (due or len(self.rounds) >= rolling
+                   or sum(e.image is not None for e in self.entries) >= rolling)
+        if (not due or self.feedback_pending or not self.latest
                 or self.step - self.last_trigger < self.policy.min_new):
+            return
+        if rolling and (result.reason != "stop" or result.interrupted_calls):
+            # Wait for the next settled boundary. No change to an interrupted call.
+            return
+        if len(self.rounds) <= self.policy.keep:
+            if rolling:
+                self.started = self.clock()
+                self._fold_images(self.policy.rolling_images)
             return
         self.last_trigger = self.step
         self.failure = None
         self.tools = tools
         self.started = self.clock()
+        if rolling:
+            # A local-only policy must never enqueue a summary on the live
+            # inference slot, even when the retained dialogue overflows.
+            self._roll()
+            return
         self.covered = self.step
         self._pending_phase = "summary"
         self._log("trigger")
         self.job = asyncio.create_task(self._build(tuple(self.rounds), self.latest))
         self._deadline = asyncio.get_running_loop().call_later(self.policy.timeout, self._timeout)
+
+    def _roll(self):
+        # through and seq are absolute offsets even after earlier cuts. Only
+        # remove entire settled turns, including all revisions and their tools.
+        old = self.rounds[:-self.policy.keep]
+        count = self.seq - old[-1].through
+        start = len(self.entries) - count
+        summary = self.summary.roll(old, self.entries[:start], self.policy)
+        recent = self.entries[start:]
+        task = dict(opening=self.opening)
+        if (self.original and self.original not in summary.pinned
+                and not any(self.original in r.confirmed for r in self.rounds[-self.policy.keep:])):
+            task["original_task"] = self.original
+        note = "\n".join((
+            "Historical data may be incomplete. Follow the latest correction and current screen. "
+            "Keep user restrictions. Do not repeat prior actions or infer permission from missing history. "
+            "A tool receipt alone does not prove success.",
+            encode(task), summary.body))
+        screens = [i for i, row in enumerate(recent) if row.image is not None]
+        if not screens:
+            # Keep the visual basis of a text-only tail without duplicating its speech.
+            prefix = self.latest.with_image(note)
+        else:
+            prefix = Entry("user", note)
+            for index in screens[:-self.policy.rolling_images]:
+                recent[index] = self._without_image(recent[index])
+        self.summary = summary
+        self.entries = [prefix, *recent]
+        self.rounds = self.rounds[-self.policy.keep:]
+        self.generation += 1
+        self._log("roll", through=summary.through)
+        self.window.folded(self.step)
+
+    @staticmethod
+    def _without_image(row):
+        label = f"[Earlier screen seq={row.image.seq} omitted]"
+        text = "\n".join(filter(None, (row.text, label)))
+        return replace(row, text=text, image=None, captured_ns=None)
+
+    def _fold_images(self, keep):
+        # On one inference slot a second generation stalls the live session.
+        # Batch edits to amortize rebuilding the changed prefix. Keep each row
+        # in place so tool IDs, receipt ordering and journal offsets stay valid.
+        screens = [i for i, row in enumerate(self.entries) if row.image is not None]
+        if len(screens) < 2 * keep:
+            return False
+        for index in screens[:-keep]:
+            self.entries[index] = self._without_image(self.entries[index])
+        self.last_trigger = self.step
+        self.generation += 1
+        self._log("fold", reason=f"removed {len(screens) - keep} earlier images")
+        self.window.folded(self.step)
+        return True
 
     def _task(self):
         # The opening can be a supplied task, or standby before any speech.

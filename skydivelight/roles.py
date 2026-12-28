@@ -221,6 +221,11 @@ def client(args):
         network["url"] = "127.0.0.1:7443"
     platform = "linux" if args.headless else ("macos" if sys.platform == "darwin" else "windows")
     defaults(app, platform=platform)
+    if (handle := args.monitor_handle) is not None:
+        if app["platform"] != "windows" or args.headless or not 0 < handle < (1 << 64):
+            raise ValueError("expected a valid Windows monitor handle")
+        app.pop("hwnd", None)
+        app.update(target="monitor", monitor=handle)
     native = home() / "native"
     rtc = cfg.setdefault("rtc", {})
     if app["platform"] == "windows":

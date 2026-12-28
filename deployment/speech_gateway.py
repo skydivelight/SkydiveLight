@@ -41,7 +41,8 @@ async def listener(target, accept, credentials):
                 target.unlink()
 
 
-async def serve_local(path, factory, settings, new_sentences, *, partial_blocks, connections):
+async def serve_local(path, factory, settings, new_sentences, *, partial_blocks, connections,
+                      silent_blocks=100):
     tasks = set()
 
     async def accept(reader, writer):
@@ -50,7 +51,8 @@ async def serve_local(path, factory, settings, new_sentences, *, partial_blocks,
             if len(tasks) >= connections:
                 return
             tasks.add(task)
-            await stream(reader, writer, factory, settings, partial_blocks, sentence_factory=new_sentences())
+            await stream(reader, writer, factory, settings, partial_blocks, silent_blocks,
+                         sentence_factory=new_sentences())
         except (ValueError, KeyError, TypeError, OSError, TimeoutError):
             pass
         finally:
@@ -61,7 +63,9 @@ async def serve_local(path, factory, settings, new_sentences, *, partial_blocks,
 
     stop = asyncio.Event()
     loop = asyncio.get_running_loop()
-    for sig in (signal.SIGTERM, signal.SIGINT):
+    # Windows asyncio.run handles Ctrl+C by cancelling the main task.
+    signals = () if os.name == "nt" else (signal.SIGTERM, signal.SIGINT)
+    for sig in signals:
         loop.add_signal_handler(sig, stop.set)
     try:
         async with listener(resolve(path), accept, {}):
@@ -71,7 +75,7 @@ async def serve_local(path, factory, settings, new_sentences, *, partial_blocks,
         for task in tasks:
             task.cancel()
         await asyncio.gather(*tasks, return_exceptions=True)
-        for sig in (signal.SIGTERM, signal.SIGINT):
+        for sig in signals:
             loop.remove_signal_handler(sig)
 
 

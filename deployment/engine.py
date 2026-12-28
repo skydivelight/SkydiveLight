@@ -49,10 +49,6 @@ def options(config):
         raise ValueError("select an inference listener")
     if network is None and {"ca", "certificate", "key", "server_name"} & service.keys():
         raise ValueError("Unix endpoint does not use TLS credentials")
-    lease = deployment_lease(service, network or path, model.get("version"))
-    require_identity(lease, model.get("version"))
-    if network:
-        network = listener(network, service, "inference")
     try:
         adapter = Model[model["adapter"].upper()]
     except KeyError as exc:
@@ -65,11 +61,23 @@ def options(config):
         if not isinstance(opts, dict):
             raise ValueError("engine profile must be an object")
     opts["sampling"] = sampling_options({"engine": opts} if "profile" in model else config)
-    allowed = {"ranks", "tp", "speculative", "max_model_len", "draft_tokens", "tuning",
-               "trust_local_tokenizer", "reasoning_effort", "append_reserve_tokens", "sampling",
-               "continuous_idle_s", "vision_prefetch", "incremental_worker", "graph_policy"}
+    if opts.get("backend") == "basalt":
+        from inference.basalt_backend.loader import check_listener, check_settings
+        check_listener(path, network)
+        check_settings(adapter, model.get("version"), opts.get("root"), opts.get("direct", False),
+                       opts.get("stats", False))
+        allowed = {"backend", "root", "direct", "sampling", "stats"}
+        opts["sampling"].setdefault("max_tokens", 2048)
+    else:
+        allowed = {"ranks", "tp", "speculative", "max_model_len", "draft_tokens", "tuning",
+                   "trust_local_tokenizer", "reasoning_effort", "append_reserve_tokens", "sampling",
+                   "continuous_idle_s", "vision_prefetch", "incremental_worker", "graph_policy"}
     if bad := opts.keys() - allowed:
         raise ValueError(f"unknown engine settings: {sorted(bad)}")
+    lease = deployment_lease(service, network or path, model.get("version"))
+    require_identity(lease, model.get("version"))
+    if network:
+        network = listener(network, service, "inference")
     return dict(model=adapter, weights=Path(model["weights"]), version=model["version"],
                 lease=lease, options=opts, path=path, network=network)
 

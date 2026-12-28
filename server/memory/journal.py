@@ -54,6 +54,56 @@ class Summary:
     body: str = ""
     pinned: tuple[str, ...] = ()
 
+    def roll(self, records, removed, policy):
+        """Carry public facts across a local cut without replaying a tool call.
+
+        Only finalized speech belongs here. The mixed observation text also
+        includes provisional speech, grid metadata and time-sensitive feedback.
+        Evict old data locally. A second generation on the shared slot can
+        evict the live KV prefix before the summary is even validated.
+        """
+        previous = json.loads(self.body) if self.body else {}
+        pins = self.pinned + tuple(t for record in records for t in record.confirmed)
+        limit = min(policy.max_summary_bytes, 12 * 1024)
+        approved = {e.tool_call_id for e in removed
+                    if e.role == "tool" and e.text == "Plan updated"}
+        for row in removed:
+            if row.role != "assistant":
+                continue
+            if row.text.strip():
+                previous["last_public_reply"] = row.text
+            for call in row.tool_calls:
+                if call.name == "update_plan" and call.call_id in approved:
+                    previous["last_accepted_plan"] = call.arguments
+        # Keep a contiguous suffix of whole utterances, including negations.
+        # Protect recent corrections first, then the checked plan and older
+        # speech. A long assistant reply is the first thing to leave out.
+        retained = []
+        data = {}
+        size = len(encode({"latest_confirmed": []}).encode("utf8"))
+        for text in reversed(pins):
+            if len(retained) == policy.pin and "last_accepted_plan" in previous:
+                plan = {"last_accepted_plan": previous["last_accepted_plan"]}
+                extra = len(encode(plan).encode("utf8")) - 1  # replace braces with a comma
+                if size + extra <= limit:
+                    data.update(plan)
+                    size += extra
+            extra = len(encode(text).encode("utf8")) + int(bool(retained))
+            if size + extra > limit:
+                break
+            retained.append(text)
+            size += extra
+        retained.reverse()
+        if retained:
+            data["latest_confirmed"] = retained
+        for key in ("last_accepted_plan", "last_public_reply"):
+            if key in previous and key not in data:
+                candidate = {**data, key: previous[key]}
+                if len(encode(candidate).encode("utf8")) <= limit:
+                    data = candidate
+        body = encode(data) if data else ""
+        return Summary(records[-1].step, body, tuple(retained))
+
     def advance(self, records, text, policy):
         if (not isinstance(text, str) or len(text.strip()) < 32 or not re.search(r"\w", text)
                 or re.search(r"<[|/]|<tool_call|\[TASK\s*=", text, re.I)):

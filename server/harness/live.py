@@ -49,6 +49,9 @@ class LiveHarness:
             raise ValueError("invalid audit size")
         self.grant, self.cap = grant, capabilities
         self.actions, self.memory = actions, memory
+        policy = getattr(memory, "policy", None)
+        self._rolling = bool(getattr(policy, "rolling_turns", 0))
+        self._trace_turns = getattr(policy, "trace_turns", False)
         self.wait_instruction = actions.protocol.wait_instruction
         self.task = initial_task(grant, instruction, self.wait_instruction)
         self.language = language
@@ -321,7 +324,12 @@ class LiveHarness:
         if result:
             for revision in self.state.observed_revisions(result):
                 self._observed(revision, turn.id)
+        if self._trace_turns:
+            started, previous_agent = monotonic_ns(), self.agent
         receipts = await self.agent.settle(result)
+        self.sessions.receipts_since_attempt += len(receipts)
+        if self._trace_turns:
+            settled = monotonic_ns()
         boundary = None
         text_reply = False
         if self.allowed(self.owner):
@@ -332,12 +340,15 @@ class LiveHarness:
                 boundary = task_end(result, self.state.output)
         if not boundary and self.allowed(self.owner):
             await self.sessions.renew_receipts()
+        if self._trace_turns:
+            renewed = monotonic_ns()
         if (result and self.allowed(self.owner) and result.reason in ("stop", "length")
                 and not boundary and not text_reply and not receipts and not result.interrupted_calls):
             expected = "tool call or response" if self.continuous_task else "tool call or task status"
             note = (f"Not executed. No input sent. missing {expected}. "
                     f"Use {self.wait_instruction} if idle or awaiting a change.")
             await self.agent.missing_call(turn.id, note)
+            self.sessions.receipts_since_attempt += 1
             if self.allowed(self.owner):
                 self.next_note = note
         self._record_outcomes(turn.id, result, receipts)
@@ -348,10 +359,29 @@ class LiveHarness:
                     and result.history.frame_seq == (self.last.source.seq if self.last else None)):
                 self.history = result.history
                 self.tool_results = tuple(r.message() for r in receipts)
+            if self._rolling:
+                generation = self.memory.checkpoint().memory_generation
             self.memory.complete(result, self.tools,
                                  terminal=boundary.status if boundary else None,
                                  feedback_pending=bool(self.next_note) or
+                                 (self._rolling and bool(self.inbox.base)) or
                                  any(r.text and r.text != "Plan updated" for r in receipts))
+            rebuilt = self._rolling and self.memory.checkpoint().memory_generation != generation
+            if rebuilt:
+                # The rebuilt transcript already includes the settled tool results.
+                self.history, self.tool_results = None, ()
+            if self._trace_turns:
+                try:
+                    print(f"[live] step={self.memory.step} context={result.context_tokens or 0} "
+                          f"rounds={len(self.memory.rounds)} rebuild_next={int(rebuilt)} "
+                          f"summary_pending={int(self.memory.preparing)} "
+                          f"archive_finals={len(self.memory.summary.pinned)} "
+                          f"archive_bytes={len(self.memory.summary.body.encode('utf8'))} "
+                          f"receipt_wait_ms={(settled - started) / 1e6:.2f} "
+                          f"renew_ms={(renewed - settled) / 1e6:.2f} "
+                          f"renewed={int(previous_agent is not self.agent)}", flush=True)
+                except (OSError, ValueError):
+                    pass
         if self.allowed(self.owner):
             self.sessions.prepare()
         self.inbox.finish(early=completed)

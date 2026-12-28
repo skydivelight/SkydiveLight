@@ -35,14 +35,17 @@ def settings(args):
     opts = dict(listen=listener["url"], backend="vllm", tp=1, startup_timeout=600.,
                 voice_dbfs=SpeechSettings().voice_dbfs, connections=4,
                 served_model_name="speech", silent_blocks=100, partial_blocks=10, threads=4) | data
-    if opts["backend"] not in ("nemotron", "vllm"):
+    if opts["backend"] not in ("nemotron", "sensevoice", "vllm"):
         raise ValueError("unsupported ASR backend")
+    if opts["backend"] == "sensevoice" and set(data) & {
+            "upstream", "tp", "gpu_memory_utilization", "served_model_name", "startup_timeout"}:
+        raise ValueError("SenseVoice requires local ONNX weights and CPU settings")
     if opts["backend"] == "nemotron" and set(data) & {
             "upstream", "tp", "gpu_memory_utilization", "served_model_name", "partial_blocks",
             "silent_blocks", "startup_timeout"}:
         raise ValueError("Nemotron is a local CPU streaming recognizer")
     if opts["backend"] == "vllm" and "threads" in data:
-        raise ValueError("--threads applies to Nemotron")
+        raise ValueError("--threads applies to CPU speech backends")
     if "upstream" in opts and set(data) & {"tp", "gpu_memory_utilization", "startup_timeout"}:
         raise ValueError("external upstream owns model startup and GPU settings")
     if not 0 < opts["startup_timeout"] <= 86400 or any(
@@ -111,6 +114,9 @@ async def launch(opts):
         return await serve(args)
     if not args.weights.is_dir():
         raise ValueError("ASR weights directory is missing")
+    if args.backend == "sensevoice":
+        from deployment.sensevoice_gateway import run
+        return await run(args)
     if args.backend == "nemotron":
         from deployment.nemotron_gateway import run
         args.model = args.weights

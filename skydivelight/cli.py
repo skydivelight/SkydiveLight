@@ -105,6 +105,7 @@ def runtime(p):
 def client(p):
     desktop(p)
     p.add_argument("--server", help="desktop Harness host:port")
+    p.add_argument("--monitor-handle", type=int, help="Windows HMONITOR for this launch only")
     p.add_argument("--model", choices=("qwen", "deepseek"), type=str.lower, help="pin the expected model")
     p.add_argument("--headless", action="store_true", help="use a dedicated X11 allocation")
     x11 = p.add_argument_group("X11 only")
@@ -119,7 +120,8 @@ def asr(p):
     common(p)
     listen(p, 9100)
     gpu(p)
-    p.add_argument("--backend", choices=("vllm", "nemotron"))
+    p.add_argument("--backend", choices=("vllm", "nemotron", "sensevoice"),
+                   help="vLLM (default), English Nemotron or multilingual SenseVoice on CPU")
     p.add_argument("--upstream", type=Path, help="existing vLLM HTTP Unix socket, gateway only")
     p.add_argument("--served-model-name")
     p.add_argument("--startup-timeout", type=float)
@@ -181,6 +183,9 @@ async def check(args, cfg):
         if "upstream" in cfg:
             from .speech import ready
             await ready(cfg["upstream"], cfg["served_model_name"], 5.)
+        elif cfg["backend"] == "sensevoice":
+            from deployment.sensevoice_gateway import make_decoder
+            make_decoder(cfg["weights"], cfg["threads"])
         else:
             if not cfg["weights"].is_dir():
                 raise ValueError("ASR weights directory required")

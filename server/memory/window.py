@@ -34,18 +34,27 @@ class LongContext:
     timeout: float = 600
     handoff_timeout: float = 2.0
     prefill_import: bool = False
+    rolling_turns: int = 0
+    rolling_images: int = 4
+    receipt_limit: int = 0
+    trace_turns: bool = False
 
     def __post_init__(self):
         for name in self.__slots__:
             value = getattr(self, name)
-            if name == "prefill_import":
+            if name in ("prefill_import", "trace_turns"):
                 if type(value) is not bool:
+                    raise ValueError(name)
+            elif name in ("rolling_turns", "receipt_limit"):
+                if type(value) is not int or value < 0:
                     raise ValueError(name)
             elif name in ("timeout", "handoff_timeout", "initial_seconds"):
                 if type(value) not in (int, float) or not isfinite(value) or not 0 < value <= 86400:
                     raise ValueError(name)
             elif type(value) is not int or value <= 0:
                 raise ValueError(name)
+        if self.rolling_turns and self.rolling_turns <= self.keep:
+            raise ValueError("rolling window must exceed retained turns")
         if not (self.target <= self.ideal <= self.handover <= self.emergency <= self.threshold
                 and self.handover + max(self.min_saved, self.gap) <= self.threshold
                 and self.warning < self.threshold < self.high <= self.limit - self.reserve):
@@ -97,6 +106,10 @@ class Forecast:
         self.cycles.append(ready_seconds)
         if len(self.cycles) >= 5:
             self.seconds = max(60.0, 1.25 * p95(self.cycles))
+        self._reset(step)
+
+    def folded(self, step):
+        """A local edit resets growth without sampling a background summary duration."""
         self._reset(step)
 
     def _growth(self, now, size):

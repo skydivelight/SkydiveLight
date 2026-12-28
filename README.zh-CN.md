@@ -94,6 +94,26 @@ WebRTC 实时传输屏幕视频和麦克风音频。动作指令和执行回执�
 
 推荐使用 [DeepSeek](#deepseek)。[Qwen4](#qwen4) 所需的 GPU 更少。环境要求见[部署指南](docs/deployment.zh-CN.md)。
 
+### Qwen4 · Windows 单卡 Basalt 部署
+
+一台 Windows 电脑即可运行原版客户端、Harness 和 Basalt 0.11.0，支持推理中追加画面、流式执行动作和历史续接。SenseVoice 在 CPU 上识别中英文语音。
+
+| 视觉模型               | 推理显卡                 | 实测整卡显存占用 |        建议显存 | 模型占用的系统内存 |
+| ---------------------- | ------------------------ | ---------------: | --------------: | -----------------: |
+| Qwen4-35B-A3B（NVFP4） | 1 × RTX 5090 D（32 GB） |        约 23 GiB | **32 GB** |        约 20.7 GiB |
+
+Basalt 将模型数据分放在显存和系统内存中。启用 `"ple-io": "ram"` 后，n-gram 表占用约 20.2 GiB 系统内存，其他模型数据再占约 0.5 GiB。Windows、语音识别和桌面应用还需额外内存。
+
+表中显存占用来自视觉推理测试。建议使用 32 GB 显存，为 KV 缓存和其他桌面应用留出空间。
+
+**目标点击（Aim Trainer）** · 在一轮测试中，这套单卡配置点击每个目标平均用时约 **680 ms**。
+
+按[本机部署指南](docs/basalt-local.zh-CN.md)准备环境，在 `.skydivelight/basalt.toml` 中填写 Basalt 目录和模型配置路径。然后在仓库根目录运行以下命令，确认主屏后点击「开始」。本机部署可跳过下方的多机安装步骤。
+
+```powershell
+.\.venv\Scripts\python.exe -X utf8 .\sky.py basalt --monitor primary --stats
+```
+
 <a id="self-host"></a>
 <a id="linux-server"></a>
 <a id="requirements"></a>

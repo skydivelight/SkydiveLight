@@ -16,6 +16,7 @@ package-dir = { inference = "." }
 packages = [
     "inference", "inference.api", "inference.ipc", "inference.runtime", "inference.vllm_backend",
     "inference.models", "inference.models.qwen4", "inference.models.deepseek",
+    "inference.basalt_backend",
 ]
 
 [tool.ruff]

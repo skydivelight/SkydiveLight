@@ -22,6 +22,7 @@ class SessionPair:
         self.agent = self.standby = self.staging_turn = None
         self.segment = AsyncExitStack()
         self.memory.on_abandon = self._drop_standby
+        self.receipt_limit = getattr(getattr(memory, "policy", None), "receipt_limit", 0)
 
     @asynccontextmanager
     async def lifetime(self, session: InferenceSession | None):
@@ -41,14 +42,20 @@ class SessionPair:
             raise ValueError("CLI declarations changed during authorization")
         self.tools = declarations
         self.agent = SessionAgent(bridge)
+        self.receipts_since_attempt = 0
         self.segment.push_async_callback(self.agent.close)
 
     async def end(self, text: str):
         await self.agent.bridge.finish(text, self.agent.account)
         await self.segment.aclose()
 
+    def _needs_standby(self):
+        # Warm one CLI for either kind of handoff. A memory candidate has priority.
+        return self.memory.preparing or (
+            self.receipt_limit and self.receipts_since_attempt >= max(1, self.receipt_limit - 4))
+
     def prepare(self):
-        if self.memory.preparing and self.standby is None:
+        if self._needs_standby() and self.standby is None:
             self.standby = Standby(self.bridge_factory, self.cli, self.task)
 
     async def abort_candidate(self):
@@ -61,6 +68,11 @@ class SessionPair:
             standby, self.standby = self.standby, None
             self.memory.retire(standby)
 
+    def _adopt(self, standby, agent):
+        self.segment.push_async_callback(standby.resources.pop_all().aclose)
+        self.agent = agent
+        self.receipts_since_attempt = 0
+
     async def renew_receipts(self):
         """Finish a full CLI ledger before its next ticket requests native compaction.
 
@@ -68,6 +80,9 @@ class SessionPair:
         can still be below its limit, e.g. while a memory candidate catches up.
         """
         if self.agent.account["total_tokens"] < self.cli.auto_compact_token_limit:
+            if (self.receipt_limit and self.receipts_since_attempt >= self.receipt_limit
+                    and not self.memory.preparing):
+                await self._roll_receipts()
             return
         previous = self.agent
         fresh = Standby(self.bridge_factory, self.cli, self.task)
@@ -78,16 +93,37 @@ class SessionPair:
             # desktop tickets or unverified receipts go into the next segment.
             await previous.bridge.finish("Receipt segment complete.", previous.account)
             await self.segment.aclose()
-            self.segment.push_async_callback(fresh.resources.pop_all().aclose)
-            self.agent = agent
+            self._adopt(fresh, agent)
         finally:
             await fresh.close()
 
+    async def _roll_receipts(self):
+        # A slow startup can wait until the next settled turn. The native token
+        # limit above remains mandatory regardless of this optional optimization.
+        if self.standby and not self.standby.ready.done():
+            return
+        previous = self.agent
+        fresh, self.standby = self.standby or Standby(self.bridge_factory, self.cli, self.task), None
+        try:
+            try:
+                async with asyncio.timeout(self.memory.handoff_timeout):
+                    agent = await fresh.prepare(previous)
+            except Exception:
+                # Leave the active agent intact and avoid retrying every frame.
+                self.receipts_since_attempt = 0
+                return
+            agent.context_base = previous.context_base + previous.account["total_tokens"]
+            old = self.segment.pop_all()
+            self._adopt(fresh, agent)
+            self.group.create_task(self._retire_segment(old, previous, "Receipt segment complete."))
+        finally:
+            self.memory.retire(fresh)
+
     @staticmethod
-    async def _retire_segment(old, agent):
+    async def _retire_segment(old, agent, message="Context compacted."):
         try:
             async with old:
-                await agent.bridge.finish("Context compacted.", agent.account)
+                await agent.bridge.finish(message, agent.account)
         except Exception:
             pass
 
@@ -113,8 +149,7 @@ class SessionPair:
                 if valid() and self.memory.activate(expected, candidate):
                     old = self.segment.pop_all()
                     old_agent = self.agent
-                    self.segment.push_async_callback(standby.resources.pop_all().aclose)
-                    self.agent = begin.result()
+                    self._adopt(standby, begin.result())
                     self.memory.retire(self.session)
                     self.session = candidate
                     self.group.create_task(self._retire_segment(old, old_agent))
@@ -136,7 +171,7 @@ class SessionPair:
                     turn = await self._candidate(staged, stack, valid)
                 finally:
                     self.staging_turn = None
-            if self.standby and not self.memory.preparing:
+            if self.standby and not self._needs_standby():
                 self._drop_standby()
             if not turn and reference and valid():
                 try:

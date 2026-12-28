@@ -23,6 +23,13 @@ macos = [
 server = ["av==16.1.0", "skydivelight-inference==0.8.0"]
 engine = ["skydivelight-inference==0.8.0", "Pillow>=10"]
 speech = ["httpx==0.28.1"]
+sensevoice = ["sherpa-onnx==2.0.4", "numpy>=1.26"]
+voice-bench = ["av==16.1.0", "Pillow>=10.1", "numpy>=1.26", "sounddevice>=0.5"]
+basalt = [
+    "skydivelight-inference==0.8.0",
+    "av==16.1.0", "cryptography>=42",
+    "Pillow>=11.2.1", "numpy>=1.26", "sherpa-onnx==2.0.4",
+]
 test = ["av==16.1.0", "cryptography>=42", "numpy>=1.26", "Pillow>=10"]
 
 download = ["huggingface-hub>=0.27"]
@@ -35,6 +42,7 @@ skydivelight-server = "deployment.server:main"
 skydivelight-inference = "deployment.engine:main"
 skydivelight-speech = "deployment.speech_gateway:main"
 skydivelight-doctor = "deployment.doctor:main"
+skydivelight-basalt = "deployment.basalt_stack:main"
 
 [tool.setuptools]
 include-package-data = false

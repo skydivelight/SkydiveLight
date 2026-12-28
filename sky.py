@@ -10,11 +10,15 @@ def main(argv):
     if argv[:1] == ["install"]:
         from tools.install import install
         return install(argv[1:])
+    if argv[:1] == ["basalt"]:
+        from deployment.basalt_stack import main as desktop
+        return desktop(argv[1:])
     if argv[:1] == ["doctor"] and "--preflight" in argv:
         from tools.preflight import main as preflight
         return preflight(argv[1:])
     if not argv or argv[0] in ("-h", "--help"):
         print("python sky.py install --help  |  python sky.py COMMAND [OPTIONS]")
+        print("Windows client + Harness + Basalt: python sky.py basalt --help")
         print("Before installation: python sky.py doctor {server,harness,asr,client} --preflight")
         from skydivelight.cli import parser
         return parser().print_help()
@@ -26,6 +30,11 @@ def main(argv):
     role = {"serve": "engine", "harness": "runtime"}.get(role, role)
     if role not in ("engine", "runtime", "client", "asr", "download"):
         sys.exit("Unknown role. Run python sky.py --help")
+    # The CPU backend also runs directly from a checkout in the user's uv environment.
+    if role == "asr" and ("--backend=sensevoice" in argv or any(
+            pair == ("--backend", "sensevoice") for pair in zip(argv, argv[1:]))):
+        from skydivelight.cli import main as run
+        return run(argv)
     roles = ["download", "engine", "asr"] if role == "download" else [role]
     folder = "Scripts" if sys.platform == "win32" else "bin"
     name = "skydivelight.exe" if sys.platform == "win32" else "skydivelight"

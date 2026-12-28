@@ -94,6 +94,26 @@ WebRTC carries screen video and microphone audio. A separate control channel car
 
 [DeepSeek](#deepseek) is the recommended setup. [Qwen4](#qwen4) uses fewer GPUs. See the [deployment guide](docs/deployment.md) for prerequisites.
 
+### Qwen4 · Single-GPU Basalt deployment on Windows
+
+Run the stock client, Harness and Basalt 0.11.0 on one Windows PC. The backend accepts new frames during inference, streams actions and resumes from session history. SenseVoice handles Chinese and English speech on the CPU.
+
+| Vision model          | Inference GPU           | Observed total VRAM use |  Suggested VRAM | System RAM for model data |
+| --------------------- | ----------------------- | ----------------------: | --------------: | ------------------------: |
+| Qwen4-35B-A3B (NVFP4) | 1 × RTX 5090 D (32 GB) |                 ~23 GiB | **32 GB** |                 ~20.7 GiB |
+
+Basalt split model data between VRAM and system RAM. With `"ple-io": "ram"`, the n-gram table used about 20.2 GiB of system RAM and other model data used another 0.5 GiB. Windows, speech recognition and desktop applications need additional RAM.
+
+The VRAM figure comes from a vision inference test. We recommend 32 GB to leave room for the KV cache and other desktop applications.
+
+**Aim Trainer** · This single-GPU setup averaged **about 680 ms per target** in one run.
+
+Follow the [local setup guide](docs/basalt-local.md) and set the Basalt directory and model configuration path in `.skydivelight/basalt.toml`. Run this command from the repository root, confirm the primary display, then select **开始** (Start). You can skip the server and client setup below.
+
+```powershell
+.\.venv\Scripts\python.exe -X utf8 .\sky.py basalt --monitor primary --stats
+```
+
 <a id="self-host"></a>
 <a id="linux-server"></a>
 <a id="requirements"></a>
