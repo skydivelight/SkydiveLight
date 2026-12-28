@@ -138,7 +138,7 @@ class Display:
             recent = "\n".join(i.visible for i in self._captions.values() if i.visible)
             visible = "\n".join(recent.split("\n")[-lines:])
             if visible and self._until is None:
-                self._until = self._clock() + min(8, max(2.8, len(visible) / 9))
+                self._until = self._clock() + min(20, max(2.8, len(visible) / 9))
             return Picture((visible,) if visible else (), tuple(self._marks), self._full_until is not None)
 
     def clear(self, *, close=False, blocked=None, floor_ns=None):
@@ -221,8 +221,11 @@ class Display:
             if len(self._sealed) > 128:
                 del self._sealed[next(iter(self._sealed))]
         if not safe or not text.strip():
-            self._captions.pop(key, None)
-            self._consumed.pop(key, None)
+            # A cancelled call keeps its caption until the normal expiry (#5):
+            # a streamed answer must not vanish the moment new input interrupts.
+            if phase != "cancel":
+                self._captions.pop(key, None)
+                self._consumed.pop(key, None)
             return
         item = self._captions.get(key)
         if item:

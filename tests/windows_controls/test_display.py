@@ -201,7 +201,9 @@ class VisualState(unittest.TestCase):
         self.view.show(say("text", "commit", 2))
         self.view.show(say("late preview", uid=2))
         self.view.show(event(source="content", text="new", basis=replace(BASIS, revision=1)))
-        self.assertEqual(self.read().captions, ("text",))
+        # #5: the cancelled "A!" caption now survives until expiry, and "new"
+        # (ordinary content text) is still never rendered.
+        self.assertEqual(self.read().captions, ("A!\ntext",))
         self.now = 3.
         self.assertEqual(self.read(), Picture())
 
@@ -324,7 +326,9 @@ class VisualState(unittest.TestCase):
         self.now = 6.
         self.assertEqual(self.read(fit), Picture())
 
-    def test_cancel_removes_only_its_call_and_rejects_late_commit(self):
+    def test_cancel_keeps_the_caption_until_expiry_and_rejects_late_commit(self):
+        # #5: a cancelled call no longer drops its caption on the spot; it stays
+        # until the normal expiry, while a late commit after cancel stays rejected.
         self.view.show(say("abc" * 50))
         self.view.show(say("two", uid=2))
         self.view.show(say("end", uid=3))
@@ -332,7 +336,7 @@ class VisualState(unittest.TestCase):
         for uid in (2, 1):
             self.view.show(say("", "cancel", uid))
             self.view.show(say("late", "commit", uid))
-        self.assertEqual(self.read().captions, ("end",))
+        self.assertEqual(self.read().captions, ("abc\ntwo\nend",))
         self.now = 10.
         self.assertEqual(self.read(), Picture())
 
@@ -358,7 +362,7 @@ class VisualState(unittest.TestCase):
         self.assertEqual(seen, set(text))
         self.view.show(say(text, "commit", 2))
         self.assertEqual(self.read(fit).captions[0].replace("\n", ""), text[-120:])
-        self.now = 9.
+        self.now = 14.  # #5: the cap rose to 20 s, so the 120-char tail lasts 122/9 s
         self.assertEqual(self.read(fit), Picture())
 
     def test_unicode_tabs_paragraphs_and_width_in_pixels(self):
@@ -370,16 +374,18 @@ class VisualState(unittest.TestCase):
         self.assertEqual(self.read().captions, ("字" * 80,))
         self.now = 7.99
         self.assertTrue(self.read().captions)
-        self.now = 8.
+        self.now = 8.89  # #5: the cap rose to 20 s, so 80 chars now last 80/9 s
         self.assertFalse(self.read().captions)
         self.view.show(say("字" * 45, uid=2))
         self.read()
-        self.now = 12.99
+        self.now = 13.88
         self.assertTrue(self.read().captions)
-        self.now = 13.
+        self.now = 13.89
         self.assertFalse(self.read().captions)
 
-    def test_slow_font_measurement_does_not_block_cancel_or_publish_cancelled_page(self):
+    def test_slow_font_measurement_does_not_block_cancel_but_keeps_the_cancelled_page(self):
+        # #5: cancel is still never blocked by a slow font measurement, and the
+        # cancelled page now keeps its caption until expiry instead of vanishing.
         entered, release = Event(), Event()
         results = []
         def fit(text):
@@ -396,7 +402,7 @@ class VisualState(unittest.TestCase):
         finally:
             release.set()
             worker.join(2)
-        self.assertEqual(results, [Picture()])
+        self.assertEqual(results, [Picture(("cancel me",))])
 
     def test_peer_cannot_enable_pinning_or_supply_out_of_bounds_points(self):
         ui = SessionView(GRANT)
