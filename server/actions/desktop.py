@@ -242,8 +242,13 @@ class Desktop:
             call.summary = f"{route.public_name}{first.number} [frame {basis.frame.seq}] {route.summary}"
         if call.typing_id and call.results and not call.pending:
             return self._interrupt(call, "device already stopped typing")
-        if call.name != f.name or basis != call.basis or f.phase not in ("delta", "commit"):
+        if call.name != f.name or basis != call.basis:
             return self._interrupt(call)
+        if f.phase not in ("delta", "commit"):
+            keep = (f.phase == "interrupted" and f.observation_cut is True
+                    and f.stream == "say" and f.offset == len(call.prefix.text)
+                    and not f.text and f.arguments_json is None)
+            return self._interrupt(call, keep_caption=keep)
         try:
             ops = self._decode(route, call, channel, view)
             if ops and channel == "input":
@@ -397,7 +402,7 @@ class Desktop:
         # Retain the incremental field for consumers of the public event stream.
         # Display recipients replace by uid using the complete snapshot.
         args = {"source": "say", "phase": phase, "uid": call.number, "text": delta,
-                "snapshot": "" if phase == "cancel" else call.prefix.text}
+                "snapshot": call.prefix.text if phase in ("preview", "commit") else ""}
         return Overlay(self.scope, uuid4().hex, "caption", json.dumps(args, ensure_ascii=False),
                        call.basis)
 
@@ -472,11 +477,13 @@ class Desktop:
     def display_error(self, reason):
         self.reports.unsent(next(self.serial), "display", reason)
 
-    def _interrupt(self, call: Call, reason=""):
+    def _interrupt(self, call: Call, reason="", *, keep_caption=False):
         call.failed = True
         call.rejection = reason or call.rejection
         call.closed = True
         detail = f"not sent ({reason})" if reason else "interrupted"
+        if keep_caption:
+            detail = "interrupted by a new observation. The displayed prefix may remain visible."
         if not reason and call.rejection:
             detail += f" ({call.rejection})"
         if reason and call.has_typing and (call.pending or call.results):
@@ -489,7 +496,7 @@ class Desktop:
             return (self._seal(call, "cut"),)
         if call.preview:
             call.preview = False
-            return (self._caption(call, "cancel", ""),)
+            return (self._caption(call, "interrupted" if keep_caption else "cancel", ""),)
         return ()
 
     def finish(self, request_id: str):
