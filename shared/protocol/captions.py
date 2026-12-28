@@ -17,7 +17,8 @@ def merge_caption(previous, current):
         if left.get("source") != right.get("source") or left.get("uid") != right.get("uid"):
             return None
         if right.get("source") == "say":
-            return current  # replace using snapshot, including final and cancel
+            # A late update must not replace a terminal still queued for display.
+            return previous if left.get("phase") in ("commit", "cancel", "interrupted") else current
         right["text"] = left["text"] + right["text"]
         payload = json.dumps(right, ensure_ascii=False)
         return replace(current, payload_json=payload) if len(payload.encode()) <= 65536 else None

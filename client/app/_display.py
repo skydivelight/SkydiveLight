@@ -1,15 +1,16 @@
 """Reduce ordered Overlay events to a bounded, local drawing. No GUI calls."""
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 import json
 import re
 from threading import Lock
 from time import monotonic
 
-from shared.events import FrameRef, Grant, Overlay
 from client.defaults import PERSISTENT_MARKS
+from shared.events import FrameRef, Grant, Overlay
 from shared.events.overlay import (ANNOTATION_LIMIT, ANNOTATION_SECONDS, CAPTION_LIMIT, PINNED_LIMIT,
                                    PINNED_SECONDS, TEMPORARY_LIMIT, valid_shape, valid_text)
+from ._captions import duration, paragraphs
 
 
 COLORS = {"mint": "#50f5be", "blue": "#58adff", "red": "#ff626b", "yellow": "#ffe45b"}
@@ -72,8 +73,10 @@ class Picture:
 class _Caption:
     text: str
     start: int = 0
-    visible: str = ""
-    dirty: bool = True
+    shown: int = 0
+    rows: tuple[tuple[int, str], ...] = ()
+    updated: float = 0.
+    expires: float | None = None
 
 
 class Display:
@@ -90,7 +93,6 @@ class Display:
         self._marks = []
         self._last_ink = 0
         self._full_until = None
-        self._until = None
         self._captions = {}
         self._consumed = {}
         self._sealed = {}
@@ -101,10 +103,9 @@ class Display:
         if self._full_until is not None and (
                 now >= self._full_until or sum(m.pinned for m in self._marks) < PINNED_LIMIT):
             self._full_until = None
-        if self._until is not None and now >= self._until:
-            for key in tuple(self._captions):
+        for key, item in tuple(self._captions.items()):
+            if item.expires is not None and now >= item.expires and item.shown == len(item.text):
                 self._retire(key)
-            self._until = None
 
     def _retire(self, key):
         item = self._captions.pop(key)
@@ -114,32 +115,51 @@ class Display:
             if len(self._consumed) > 128:
                 del self._consumed[next(iter(self._consumed))]
 
-    def read(self, fit=None, *, resized=False, lines=3) -> Picture:
-        """One rolling block, no replay. A slow font must never delay revocation."""
+    def read(self, fit=None, *, resized=False, lines=3, marker="") -> Picture:
+        """Measure without the lock, then publish one rolling block atomically."""
         with self._lock:
             self._expire(self._clock())
             pending = [(key, item, item.text, item.start)
-                       for key, item in self._captions.items() if item.dirty or resized]
+                       for key, item in self._captions.items() if item.shown < len(item.text) or resized]
+
+        measured = []
         for key, item, snapshot, start in pending:
             remainder = snapshot[start:]
             text = remainder.lstrip()
             start += len(remainder) - len(text)
-            visible, skipped = fit(text.rstrip()) if fit else (text.rstrip(), 0)
-            with self._lock:
-                if self._captions.get(key) is not item:
-                    continue
-                # Even under a continuous stream, publish this measured snapshot.
-                # A newer suffix stays dirty for the next refresh.
-                item.dirty = snapshot != item.text
-                item.start = start + skipped
-                item.visible = visible
+            rows = tuple((start + offset, row) for offset, row in (fit or paragraphs)(text.rstrip()))
+            measured.append((key, item, snapshot, rows))
 
         with self._lock:
-            recent = "\n".join(i.visible for i in self._captions.values() if i.visible)
-            visible = "\n".join(recent.split("\n")[-lines:])
-            if visible and self._until is None:
-                self._until = self._clock() + min(20, max(2.8, len(visible) / 9))
-            return Picture((visible,) if visible else (), tuple(self._marks), self._full_until is not None)
+            now = self._clock()
+            for key, item, snapshot, rows in measured:
+                if self._captions.get(key) is not item:
+                    continue
+                # Appended text stays pending until the next refresh. A resize
+                # or a duplicate commit never starts a second reading period.
+                if snapshot[item.shown:].strip():
+                    item.updated = now
+                item.shown = len(snapshot)
+                item.rows = rows
+            visible = []
+            for key, item in reversed(tuple(self._captions.items())):
+                if not item.rows:
+                    continue
+                if lines <= 0:
+                    self._retire(key)
+                    continue
+                item.rows = item.rows[-lines:]
+                item.start = item.rows[0][0]
+                item.expires = item.updated + duration(item.rows)
+                if item.expires <= now:
+                    self._retire(key)
+                    continue
+                # The scroll marker is decoration, never part of the source or reading time.
+                prefix = marker if item.start else ""
+                visible.append(prefix + "\n".join(row for _, row in item.rows))
+                lines -= len(item.rows)
+            block = "\n".join(reversed(visible))
+            return Picture((block,) if block else (), tuple(self._marks), self._full_until is not None)
 
     def clear(self, *, close=False, blocked=None, floor_ns=None):
         with self._lock:
@@ -151,7 +171,6 @@ class Display:
             self._marks.clear()
             self._full_until = None
             self._captions.clear()
-            self._until = None
             self._consumed.clear()
             if close:
                 self._seen.clear()
@@ -208,37 +227,37 @@ class Display:
         if data.get("source") != "say":
             return
         uid, phase = data.get("uid"), data.get("phase")
-        if type(uid) is not int or uid <= 0 or phase not in ("preview", "commit", "cancel"):
+        if type(uid) is not int or uid <= 0 or phase not in ("preview", "commit", "interrupted", "cancel"):
             return
         key = basis, uid
-        text = "" if phase == "cancel" else data.get("snapshot")
-        terminal = phase != "preview"
         if key in self._sealed:
             return
-        safe = _text(text, CAPTION_LIMIT)
-        if terminal or not safe:
+        item = self._captions.get(key)
+        text = data.get("snapshot")
+        valid = _text(text, CAPTION_LIMIT)
+        if phase != "preview" or not valid:
             self._sealed[key] = None
             if len(self._sealed) > 128:
                 del self._sealed[next(iter(self._sealed))]
-        if not safe or not text.strip():
-            # A cancelled call keeps its caption until the normal expiry (#5):
-            # a streamed answer must not vanish the moment new input interrupts.
-            if phase != "cancel":
-                self._captions.pop(key, None)
-                self._consumed.pop(key, None)
+        if phase == "interrupted" and text == "" and item and item.rows:
+            # Freeze exactly what was published. Invalidate any in-flight fit
+            # by changing identity, without extending this caption's deadline.
+            self._captions[key] = replace(item, text=item.text[:item.shown])
             return
-        item = self._captions.get(key)
+        if (phase in ("cancel", "interrupted") or not valid or not text.strip()
+                or (phase == "commit" and item and not text.startswith(item.text))):
+            self._captions.pop(key, None)
+            self._consumed.pop(key, None)
+            return
         if item:
             if len(text) > len(item.text) and text.startswith(item.text):
-                item.text, item.dirty = text, True
-                self._until = None
+                item.text = text
             return
         start = self._consumed.get(key, 0)
-        if terminal:
+        if phase == "commit":
             self._consumed.pop(key, None)
         if not text[start:].strip():
             return
         if len(self._captions) >= 3:
             self._retire(next(iter(self._captions)))
         self._captions[key] = _Caption(text, start)
-        self._until = None

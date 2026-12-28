@@ -148,7 +148,7 @@ class Output:
         elif self.names or published:
             raise RuntimeError("missing final tool parser")
 
-    def _fragment(self, batch, name, phase, value=None, arguments=None):
+    def _fragment(self, batch, name, phase, value=None, arguments=None, *, observation_cut=False):
         old = self.previous
         if old and value and (old.stream != value.stream or old.delay_ms != value.delay_ms
                               or old.clear_modifiers != value.clear_modifiers
@@ -162,6 +162,7 @@ class Output:
             value.value[offset:] if value else "", arguments,
             active.stream if active else None, active.delay_ms if active else None,
             active.clear_modifiers if active else False,
+            observation_cut=observation_cut,
         )
         if phase == "delta":
             self.previous = value
@@ -227,7 +228,10 @@ class Output:
                 events.append(self._fragment(batch, value.name, "delta", value))
         if batch.cut or batch.finish:
             if self.previous:
-                events.append(self._fragment(batch, self.previous.name, "interrupted"))
+                events.append(self._fragment(
+                    batch, self.previous.name, "interrupted",
+                    observation_cut=not batch.finish and batch.cut == self.previous.stream,
+                ))
             self.reader.reset()
             self.statements = Boundaries()
         return tuple(events)

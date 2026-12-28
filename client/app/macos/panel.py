@@ -913,7 +913,7 @@ class Panel(A.NSObject):
         self.render_session(s)
         if self.layer:
             try:
-                self.view.annotations(self.layer.refresh(self.view.display.read()))
+                self.view.annotations(self.layer.refresh(self.view.display))
             except Exception:
                 self.layer.close()
                 self.layer = None

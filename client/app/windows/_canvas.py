@@ -1,48 +1,17 @@
 """Local, physical-pixel drawing. Tk objects are created and used on the UI thread."""
 
-from collections import deque
-
 from ...input.contract import points_allowed
 from ...platform.windows.capture.geometry import (
     FullDesktop, Monitor, Window, current_rect, monitors, window_owner,
 )
 
+from .._captions import tail
 from .._display import Picture
 
 
 _KEY = "#010203"  # transparent color key, never a drawing color
 _DARK = "#10202e"
 _CAPTION_FONT = ("Microsoft YaHei UI", 13, "bold")
-
-
-def tail(text, measure, width, lines=3):
-    """Last physical lines and the source index where they begin."""
-    visible = deque(maxlen=lines)
-    # A line holds at most 160 characters. Limit work on large single commits.
-    offset = max(0, len(text) - 160 * lines)
-    while offset < len(text):
-        stop = text.find("\n", offset)
-        if stop == -1:
-            stop = len(text)
-        low, high = offset, min(stop, offset + 160)
-        while low < high:
-            mid = (low + high + 1) // 2
-            if measure(text[offset:mid].replace("\t", "    ")) <= width:
-                low = mid
-            else:
-                high = mid - 1
-        end = min(stop, max(low, offset + 1))
-        if end < stop and text[end].isascii() and text[end].isalnum():
-            boundary = text.rfind(" ", (offset + end) // 2, end)
-            if boundary > offset:
-                end = boundary
-        visible.append((offset, text[offset:end].replace("\t", "    ").rstrip()))
-        offset = end
-        while offset < stop and text[offset] in " \t":
-            offset += 1
-        if offset == stop and stop < len(text):
-            offset += 1
-    return ("\n".join(line for _, line in visible), visible[0][0]) if visible else ("", 0)
 
 
 class TargetArea:

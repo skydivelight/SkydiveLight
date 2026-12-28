@@ -9,7 +9,8 @@ from unittest.mock import Mock, call, patch
 from uuid import uuid4
 
 from client.app import SessionView
-from client.app.windows._canvas import CanvasLayer, TargetArea, paint, tail
+from client.app._captions import tail
+from client.app.windows._canvas import CanvasLayer, TargetArea, paint
 from client.app._display import COLORS, Picture
 from client.app.windows._panel import Panel, _summary
 from client.app.windows._windows import Windows
@@ -196,13 +197,11 @@ class VisualState(unittest.TestCase):
         self.view.show(say("A"))
         self.view.show(say("A!"))
         self.assertEqual(self.read().captions, ("A!",))
-        self.view.show(say("", "cancel"))
+        self.view.show(say("", "interrupted"))
         self.view.show(say("late"))
         self.view.show(say("text", "commit", 2))
         self.view.show(say("late preview", uid=2))
         self.view.show(event(source="content", text="new", basis=replace(BASIS, revision=1)))
-        # #5: the cancelled "A!" caption now survives until expiry, and "new"
-        # (ordinary content text) is still never rendered.
         self.assertEqual(self.read().captions, ("A!\ntext",))
         self.now = 3.
         self.assertEqual(self.read(), Picture())
@@ -326,19 +325,78 @@ class VisualState(unittest.TestCase):
         self.now = 6.
         self.assertEqual(self.read(fit), Picture())
 
-    def test_cancel_keeps_the_caption_until_expiry_and_rejects_late_commit(self):
-        # #5: a cancelled call no longer drops its caption on the spot; it stays
-        # until the normal expiry, while a late commit after cancel stays rejected.
+    def test_observation_cut_keeps_visible_text_and_rejects_late_commit(self):
         self.view.show(say("abc" * 50))
         self.view.show(say("two", uid=2))
         self.view.show(say("end", uid=3))
         self.assertEqual(self.read(lambda text: tail(text, len, 3)).captions, ("abc\ntwo\nend",))
         for uid in (2, 1):
-            self.view.show(say("", "cancel", uid))
+            self.view.show(say("", "interrupted", uid))
             self.view.show(say("late", "commit", uid))
         self.assertEqual(self.read().captions, ("abc\ntwo\nend",))
         self.now = 10.
         self.assertEqual(self.read(), Picture())
+
+    def test_cancel_retracts_only_its_call_and_rejects_late_commit(self):
+        self.view.show(say("keep", uid=1))
+        self.view.show(say("remove", uid=2))
+        self.assertEqual(self.read().captions, ("keep\nremove",))
+        self.view.show(say("", "cancel", 2))
+        self.view.show(say("late", "commit", 2))
+        self.assertEqual(self.read().captions, ("keep",))
+
+    def test_expiry_starts_at_the_last_visible_update_and_is_capped(self):
+        self.view.show(say("one"))
+        self.read()
+        self.now = 2.79
+        self.view.show(say("x" * 600, uid=2))
+        self.read()
+        self.now = 2.81
+        self.assertEqual(self.read().captions, ("x" * 600,))
+        self.now = 5.
+        self.view.show(say("x" * 601, uid=2))
+        self.read()
+        self.now = 24.99
+        self.view.show(say("", "interrupted", 2))
+        self.assertTrue(self.read().captions)
+        self.now = 25.
+        self.assertFalse(self.read().captions)
+
+    def test_short_text_still_gets_its_minimum_after_append(self):
+        self.view.show(say("a"))
+        self.read()
+        self.now = 2.
+        self.view.show(say("ab"))
+        self.read()
+        self.now = 4.79
+        self.assertEqual(self.read().captions, ("ab",))
+        self.now = 4.8
+        self.assertFalse(self.read().captions)
+
+    def test_scrolled_lines_stay_retired_when_another_call_expires(self):
+        self.view.show(say("old\n" + "W" * 90))
+        self.read(lines=2)
+        self.view.show(say("new", uid=2))
+        self.assertEqual(self.read(lines=2).captions, ("W" * 90 + "\nnew",))
+        self.now = 3.
+        self.assertEqual(self.read(resized=True).captions, ("W" * 90,))
+        self.now = 10.
+        self.assertFalse(self.read().captions)
+
+    def test_cut_preserves_only_published_text_even_during_font_measurement(self):
+        self.view.show(say("unseen", uid=1))
+        self.view.show(say("", "interrupted", 1))
+        self.assertFalse(self.read().captions)
+        self.view.show(say("seen", uid=2))
+        self.read()
+        self.view.show(say("seen and pending", uid=2))
+
+        def fit(text):
+            self.view.show(say("", "interrupted", 2))
+            return ((0, text),)
+
+        self.assertEqual(self.read(fit).captions, ("seen",))
+        self.assertEqual(self.read(resized=True).captions, ("seen",))
 
     def test_latest_sentence_and_last_word_stay_visible_on_small_surface(self):
         self.view.show(say("word par"))
@@ -362,19 +420,27 @@ class VisualState(unittest.TestCase):
         self.assertEqual(seen, set(text))
         self.view.show(say(text, "commit", 2))
         self.assertEqual(self.read(fit).captions[0].replace("\n", ""), text[-120:])
-        self.now = 14.  # #5: the cap rose to 20 s, so the 120-char tail lasts 122/9 s
+        self.now = 13.33  # 120 visible characters, excluding layout line breaks
+        self.assertTrue(self.read(fit).captions)
+        self.now = 13.34
         self.assertEqual(self.read(fit), Picture())
+
+    def test_punctuation_stays_with_its_neighbour_without_exceeding_width(self):
+        self.assertEqual(tail("已完成，继续", len, 3), ((0, "已完"), (2, "成，继"), (5, "续")))
+        self.assertEqual(tail("打开「设置」", len, 3), ((0, "打开"), (2, "「设"), (4, "置」")))
+        self.assertEqual(tail("Next step.", len, 9), ((0, "Next"), (5, "step.")))
+        self.assertEqual(tail("啊！", len, 1), ((0, "啊"), (1, "！")))
 
     def test_unicode_tabs_paragraphs_and_width_in_pixels(self):
         measured = lambda text: sum(1 if c.isascii() else 2 for c in text)
-        self.assertEqual(tail("字母字\n\tA", measured, 5), ("字母\n字\n    A", 0))
-        self.assertEqual(tail("word other", measured, 8, 1), ("other", 5))
-        self.assertEqual(tail("字母", measured, 1, 1), ("母", 1))
+        self.assertEqual(tail("字母字\n\tA", measured, 5), ((0, "字母"), (2, "字"), (4, "    A")))
+        self.assertEqual(tail("word other", measured, 8, 1), ((5, "other"),))
+        self.assertEqual(tail("字母", measured, 1, 1), ((1, "母"),))
         self.view.show(say("字" * 80))
         self.assertEqual(self.read().captions, ("字" * 80,))
-        self.now = 7.99
+        self.now = 8.88
         self.assertTrue(self.read().captions)
-        self.now = 8.89  # #5: the cap rose to 20 s, so 80 chars now last 80/9 s
+        self.now = 8.89
         self.assertFalse(self.read().captions)
         self.view.show(say("字" * 45, uid=2))
         self.read()
@@ -383,15 +449,13 @@ class VisualState(unittest.TestCase):
         self.now = 13.89
         self.assertFalse(self.read().captions)
 
-    def test_slow_font_measurement_does_not_block_cancel_but_keeps_the_cancelled_page(self):
-        # #5: cancel is still never blocked by a slow font measurement, and the
-        # cancelled page now keeps its caption until expiry instead of vanishing.
+    def test_slow_font_measurement_does_not_block_cancel_or_publish_cancelled_page(self):
         entered, release = Event(), Event()
         results = []
         def fit(text):
             entered.set()
             release.wait(2)
-            return text, len(text)
+            return ((0, text),)
         self.view.show(say("cancel me"))
         worker = Thread(target=lambda: results.append(self.read(fit)))
         worker.start()
@@ -402,7 +466,7 @@ class VisualState(unittest.TestCase):
         finally:
             release.set()
             worker.join(2)
-        self.assertEqual(results, [Picture(("cancel me",))])
+        self.assertEqual(results, [Picture()])
 
     def test_peer_cannot_enable_pinning_or_supply_out_of_bounds_points(self):
         ui = SessionView(GRANT)

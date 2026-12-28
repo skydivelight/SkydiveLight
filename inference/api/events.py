@@ -91,6 +91,8 @@ class ToolFragment:
     delay_ms: int | None = None
     # The client must know the modifier policy before the first character.
     clear_modifiers: bool = False
+    # True only for a matching stream cut to admit a new observation.
+    observation_cut: bool = False
 
 
 @dataclass(frozen=True, slots=True)

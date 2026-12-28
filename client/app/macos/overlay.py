@@ -1,9 +1,46 @@
 """Pass-through annotation surface. Source pixels are relative to this grant."""
-from math import atan2, cos, sin
+from math import atan2, ceil, cos, sin
 
 import AppKit as A
+from client.app._captions import tail
 from client.app._display import Picture
 from .session import project_picture
+
+
+class Captions:
+    """Use the same AppKit metrics for wrapping and painting in surface points."""
+
+    def __init__(self, width, height):
+        self.attrs = {A.NSForegroundColorAttributeName: A.NSColor.whiteColor(),
+                      A.NSFontAttributeName: A.NSFont.systemFontOfSize_(18)}
+        self.width = max(1, min(760, width - 16) - 28)
+        gutter = ceil(self.size("…").width)
+        self.marker = "…" if self.width >= 2 * gutter else ""
+        self.text_width = self.width - gutter if self.marker else self.width
+        self.pitch = ceil(self.size("Ag国").height) + 2
+        self.lines = max(1, int((height * .4 - 18) // self.pitch))
+
+    def size(self, text):
+        return A.NSString.stringWithString_(text).sizeWithAttributes_(self.attrs)
+
+    def fit(self, text):
+        return tail(text, lambda s: self.size(s).width, self.text_width, self.lines)
+
+    def read(self, display):
+        return display.read(self.fit, lines=self.lines, marker=self.marker)
+
+    def draw(self, captions, w, h):
+        rows = "\n".join(captions).split("\n")
+        width = min(w, self.width + 28)
+        height = min(h * .4, 18 + len(rows) * self.pitch)
+        x, y = (w - width) / 2, max(0, h - 26 - height)
+        rect = ((x, y), (width, height))
+        A.NSColor.colorWithWhite_alpha_(.08, .87).set()
+        A.NSBezierPath.bezierPathWithRoundedRect_xRadius_yRadius_(rect, 14, 14).fill()
+        padding = max(0, (height - len(rows) * self.pitch) / 2)
+        for index, row in enumerate(rows):
+            line = ((x + 14, y + padding + index * self.pitch), (self.width, min(self.pitch, height)))
+            A.NSString.stringWithString_(row).drawInRect_withAttributes_(line, self.attrs)
 
 
 class Ink(A.NSView):
@@ -44,14 +81,7 @@ class Ink(A.NSView):
                                         A.NSBackgroundColorAttributeName: A.NSColor.blackColor(),
                                         A.NSFontAttributeName: A.NSFont.boldSystemFontOfSize_(16)})
         if self.picture.captions:
-            width = min(760, w-16)
-            text = A.NSString.stringWithString_("\n".join(self.picture.captions)[-144:])
-            attrs = {A.NSForegroundColorAttributeName: A.NSColor.whiteColor(),
-                     A.NSFontAttributeName: A.NSFont.systemFontOfSize_(18)}
-            A.NSColor.colorWithWhite_alpha_(.08, .87).set()
-            rect = (((w-width)/2, max(0, h-116)), (width, 90))
-            A.NSBezierPath.bezierPathWithRoundedRect_xRadius_yRadius_(rect, 14, 14).fill()
-            text.drawInRect_withAttributes_(A.NSInsetRect(rect, 14, 9), attrs)
+            self.captions.draw(self.picture.captions, w, h)
 
 
 class Overlay:
@@ -80,10 +110,14 @@ class Overlay:
                                    A.NSWindowCollectionBehaviorFullScreenAuxiliary)
         ink = Ink.alloc().initWithFrame_(((0, 0), (w, h)))
         ink.picture = Picture()
+        ink.captions = Captions(w, h)
         win.setContentView_(ink)
         self.layers.append((win, ink))
 
-    def refresh(self, picture):
+    def refresh(self, display):
+        # project_picture assigns captions only to the first authorized surface.
+        captions = self.layers[0][1].captions
+        picture = captions.read(display)
         visible = []
         for (window, ink), layer in zip(self.layers, project_picture(self.mapping, picture)):
             if ink.picture != layer:
