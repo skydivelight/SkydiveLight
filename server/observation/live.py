@@ -92,6 +92,8 @@ class Cadence:
     post_input_ms: int = 0
     # Client clock: first running input to capture, only for early next turns.
     early_input_ms: int = 25
+    # Client clock: paint margin from the last completed input to the next capture.
+    paint_ms: int = 25
 
     def __post_init__(self):
         ObservationWindow.since(0, hz=self.hz, changed=True)
@@ -102,6 +104,8 @@ class Cadence:
             raise ValueError("invalid post-input observation delay")
         if type(self.early_input_ms) is not int or not 0 <= self.early_input_ms <= 3000:
             raise ValueError("invalid early input interval")
+        if type(self.paint_ms) is not int or not 0 <= self.paint_ms <= 3000:
+            raise ValueError("invalid paint margin")
 
     @property
     def early_input_ns(self):
