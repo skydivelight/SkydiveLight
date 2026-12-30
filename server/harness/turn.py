@@ -40,6 +40,7 @@ class TurnState:
     commits: dict[str, ToolFragment] = field(default_factory=dict)
     partial: dict[str, ToolFragment] = field(default_factory=dict)
     observed: set[int] = field(default_factory=set)
+    acted: bool = False
 
     def source(self, event) -> Offered | None:
         offered = self.inputs.get(event.revision)

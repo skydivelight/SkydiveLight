@@ -94,6 +94,7 @@ class TurnDispatch:
             # Acknowledge the tool without device input. Later calls still belong
             # to this turn and must be reconciled before its prefix can be reused.
             return None
+        self.state.acted = True
         view, generation = offered.view, offered.generation
         if not view:
             return "no observation"

@@ -88,6 +88,8 @@ class Cadence:
     voice_standby: bool = False
     # When disabled, new frames still accompany speech and start new turns.
     append_frames: bool = True
+    # Resume voice standby after this many consecutive turns without a non-wait route.
+    standby_after: int = 0
     # Bound the combined wait for an input receipt and a newer capture.
     post_input_ms: int = 0
     # Client clock: first running input to capture, only for early next turns.
@@ -98,6 +100,8 @@ class Cadence:
         if not all(type(flag) is bool for flag in (self.early, self.change, self.force,
                                                    self.voice_standby, self.append_frames)):
             raise ValueError("expected boolean observation switches")
+        if type(self.standby_after) is not int or not 0 <= self.standby_after <= 1000:
+            raise ValueError("invalid standby turn limit")
         if type(self.post_input_ms) is not int or not 0 <= self.post_input_ms <= 3000:
             raise ValueError("invalid post-input observation delay")
         if type(self.early_input_ms) is not int or not 0 <= self.early_input_ms <= 3000:
