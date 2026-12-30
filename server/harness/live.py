@@ -406,6 +406,7 @@ class LiveHarness:
         """Wait for an eligible decision boundary. Do not keep a view across an await."""
         schedule = self.inbox.schedule
         budget = schedule.cadence.post_input_ms if schedule else 0
+        paint_ms = schedule.cadence.paint_ms if schedule else 0
         until = monotonic_ns() + budget * 1_000_000 if budget else 0
         first = self.actions.first_input if schedule and schedule.ended else None
         # Keep observing even if progress reports stop.
@@ -436,7 +437,7 @@ class LiveHarness:
                 # A capture in the same refresh cycle as mouse-up can still
                 # show the old control. Allow a short paint interval.
                 captured = self.inbox.view.source.captured_ns
-                paint_ns = min(budget, 25) * 1_000_000
+                paint_ns = min(budget, paint_ms) * 1_000_000
                 if self.actions.pending or any(
                         n.completed and n.end is not None and n.end + paint_ns > captured
                         for n in self.actions.notes):

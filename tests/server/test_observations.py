@@ -69,6 +69,12 @@ class WindowTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 Cadence(1, **bad)
 
+    def test_paint_margin_keeps_the_former_default_and_validates(self):
+        self.assertEqual(Cadence().paint_ms, 25)
+        for bad in (dict(paint_ms=True), dict(paint_ms=-1), dict(paint_ms=3001)):
+            with self.assertRaises(ValueError):
+                Cadence(1, **bad)
+
     def test_confirmed_edit_requires_frame_and_preserves_earlier_speech(self):
         box = Inbox(GRANT, Schedule(Cadence(2), clock=Clock()))
         box.put(observe(None, words(0, "previous", uid="one")))
@@ -336,6 +342,27 @@ class StreamTests(unittest.IsolatedAsyncioTestCase):
         async with asyncio.timeout(.3):
             third = await run.engine.started.get()
         self.assertEqual(third.seq, 14)
+
+    async def test_paint_margin_skips_a_frame_captured_too_soon_after_completion(self):
+        run = Run(self)
+        run.h.configure_observations(Schedule(Cadence(2, post_input_ms=2600, paint_ms=300,
+                                                     append_frames=False)))
+        first = await run.start()
+        first.emit(0)
+        action = await run.command()
+        run.actions.record(Receipt(GRANT.scope, action.action_id, 0, "completed", 60_000_000))
+        first.end()
+        current = view(11)
+        too_soon = replace(current, source=replace(current.source, captured_ns=160_000_000))
+        run.source.send(replace(observe(), view=too_soon))
+        await until(lambda: run.h.inbox.high == 11)
+        await asyncio.sleep(.1)
+        self.assertTrue(run.engine.started.queue.empty())   # 100 ms after completion is skipped
+        painted = replace(view(13), source=replace(view(13).source, captured_ns=460_000_000))
+        run.source.send(replace(observe(), view=painted))
+        async with asyncio.timeout(.5):
+            second = await run.engine.started.get()
+        self.assertEqual(second.seq, 13)                      # 400 ms after completion is used
 
     async def test_pending_input_does_not_block_forever(self):
         run = Run(self)
