@@ -57,6 +57,40 @@ class WindowTests(unittest.TestCase):
         box.put(observe(104, words(0, "next", uid="w")))
         self.assertEqual(box.select(active=False)[0].view.source.seq, 104)
 
+    def test_standby_resumes_after_idle_turns_and_wakes_on_a_new_final(self):
+        clock = Clock()
+        cadence = Cadence(.25, early=False, voice_standby=True, append_frames=False, standby_after=2)
+        box = Inbox(GRANT, Schedule(cadence, clock=clock), voice_start=True)
+        box.put(observe(1, words(1, "begin")))
+        first, _ = box.select(active=False)      # a pending final is urgent
+        box.begin(first)
+        box.settled(True)                        # the request turn routed an action
+        for seq in (2, 3):
+            clock.now += 10_000_000_000
+            box.put(observe(seq))
+            self.assertIsNotNone(box.select(active=False)[0])
+            box.settled(False)                   # turns without an action count toward the limit
+        clock.now += 10_000_000_000
+        box.put(observe(4))
+        self.assertEqual(box.select(active=False), (None, None))   # two in a row resume standby
+        box.put(observe(5, words(2, "again", uid="w")))
+        wake, _ = box.select(active=False)       # a new final wakes it
+        self.assertEqual(wake.speech[0].text, "again")
+
+    def test_standby_turn_limit_is_off_by_default(self):
+        clock = Clock()
+        box = Inbox(GRANT, Schedule(Cadence(.25, early=False, voice_standby=True,
+                                           append_frames=False), clock=clock), voice_start=True)
+        box.put(observe(1, words(1, "begin")))
+        first, _ = box.select(active=False)
+        box.begin(first)
+        for seq in range(2, 6):
+            clock.now += 10_000_000_000
+            box.put(observe(seq))
+            self.assertIsNotNone(box.select(active=False)[0])
+            box.settled(False)
+        self.assertTrue(box.heard_final)      # without a limit the first final stays active
+
     def test_standby_requires_voice_start_and_both_media(self):
         for grant, voice_start in ((GRANT, False), (replace(GRANT, audio=False), True)):
             schedule = Schedule(Cadence(2, voice_standby=True))
@@ -266,6 +300,29 @@ class StreamTests(unittest.IsolatedAsyncioTestCase):
             async with asyncio.timeout(.4):
                 self.assertEqual((await run.engine.started.get()).seq, 11)
             await run.close()
+
+    async def test_standby_resumes_after_wait_only_turns_and_wakes_on_a_final(self):
+        run = Run(self)
+        run.h.configure_observations(Schedule(Cadence(2, voice_standby=True, standby_after=2)))
+        first = await run.start(10, words(0, "begin"))
+        self.assertEqual(first.seq, 10)
+        first.emit(0, "wait", "wait_for_observation", args="{}")
+        first.end()
+        await until(lambda: run.h.state is None)
+        run.h.ingest(observe(11))
+        async with asyncio.timeout(.8):
+            second = await run.engine.started.get()       # one turn without an action is not enough
+        self.assertEqual(second.seq, 11)
+        second.emit(0, "wait", "wait_for_observation", args="{}")
+        second.end()
+        await until(lambda: run.h.state is None)
+        run.h.ingest(observe(12))
+        await asyncio.sleep(.1)
+        self.assertTrue(run.engine.started.queue.empty())  # two in a row resume standby
+        run.h.ingest(observe(13, words(1, "again", uid="w")))
+        async with asyncio.timeout(.8):
+            third = await run.engine.started.get()        # a new final wakes it
+        self.assertEqual(third.seq, 13)
 
     async def test_no_progress_falls_back_and_old_turn_cannot_block_next(self):
         run = Run(self)

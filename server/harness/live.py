@@ -321,6 +321,7 @@ class LiveHarness:
         if result:
             for revision in self.state.observed_revisions(result):
                 self._observed(revision, turn.id)
+        self.inbox.settled(self.state.acted)
         receipts = await self.agent.settle(result)
         boundary = None
         text_reply = False

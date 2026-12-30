@@ -39,10 +39,12 @@ class Inbox:
         self.inflight = None
         self.confirmation = None
         self.heard_final = False
+        self.idle_turns = 0
 
     def clear(self):
         self.confirmation = None
         self.heard_final = False
+        self.idle_turns = 0
         self.view = self.base = self.preview = self.inflight = None
         self.speech.clear()
         self.exposed.clear()
@@ -181,6 +183,7 @@ class Inbox:
         for t in item.speech:
             if t.kind == "final":
                 self.heard_final = True
+                self.idle_turns = 0
             if t.utterance_id == self.confirmation:
                 self.confirmation = None
             if t.kind in ("final", "retract"):
@@ -198,6 +201,17 @@ class Inbox:
         if self.schedule and item.view:
             self.schedule.applied(item.view, applied_ns)
         self._consume(item)
+
+    def settled(self, acted):
+        """Count turns without a non-wait route; resume voice standby at the limit."""
+        limit = self.schedule.cadence.standby_after if self.schedule else 0
+        if not self.standby or not limit or acted:
+            self.idle_turns = 0
+            return
+        self.idle_turns += 1
+        if self.idle_turns >= limit:
+            self.heard_final = False
+            self.idle_turns = 0
 
     def finish(self, *, early):
         if self.inflight and self.inflight.speech:
